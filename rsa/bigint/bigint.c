@@ -165,13 +165,14 @@ return number->length == 0;
 
 void bigint_add(bigint_t *result, const bigint_t *number_A, const bigint_t *number_B)
 {
-    bigint_init(result);
+    bigint_t tmp;
+    bigint_init(&tmp);
 
     int max_len = (number_A->length > number_B->length) ? number_A->length : number_B->length;
 
     uint64_t carry = 0;
 
-    for (int i = 0; i < max_len || carry; i++)
+    for (int i = 0; i < BIGINT_LIMBS && (i < max_len || carry); i++)
     {
         uint64_t sum = carry;
 
@@ -181,12 +182,19 @@ void bigint_add(bigint_t *result, const bigint_t *number_A, const bigint_t *numb
         if (i < number_B->length)
             sum += number_B->limbs[i];
 
-        result->limbs[i] = (uint32_t)(sum & 0xFFFFFFFF);
+        tmp.limbs[i] = (uint32_t)sum;
 
         carry = sum >> 32;
 
-        result->length = i + 1;
+        tmp.length = i + 1;
     }
+
+    while (tmp.length > 0 && tmp.limbs[tmp.length - 1] == 0)
+    {
+        tmp.length--;
+    }
+
+    *result = tmp;
 }
 /*
 функция сложения
@@ -196,7 +204,7 @@ void bigint_add(bigint_t *result, const bigint_t *number_A, const bigint_t *numb
 функция складывает два больших числа и записывает результат в result
 работает по принципу сложения в столбик, но не по десятичным цифрам, а по 32-битным словам
 
-bigint_init(result);
+bigint_init(&tmp);
     сначала обнуляем результат, чтобы там не было мусора из памяти
 
 int max_len
@@ -222,21 +230,32 @@ if (i < number_B->length) sum += number_B->limbs[i];
     если у числа еще есть слова на этой позиции, добавляем их к сумме
     если число короче, мы просто пропускаем этот if, что равносильно добавлению нуля
 
-result->limbs[i] = (uint32_t)(sum & 0xFFFFFFFF);
+tmp.limbs[i] = (uint32_t)(sum & 0xFFFFFFFF);
     в результат записываем только младшие 32 бита суммы
     маска 0xFFFFFFFF отрезает всё, что выше 32 бит
 
 carry = sum >> 32;                      переносом становятся старшие 32 бита суммы
 
-result->length = i + 1;                 обновляем длину результата на каждой итерации
+tmp.length = i + 1;                 обновляем длину результата на каждой итерации
 
 в RSA сложение используется постоянно: при инкременте счетчиков, в алгоритме Евклида, при редукции Монгомери.
 эта функция работает за O(max_len) и абсолютно надежна за счет 64-битного буфера.
+
+Исправленно:
+    раньше в цикле стояло условие i < max_len, что приводило к потере старшего бита при переполнении на последнем шаге.
+    теперь добавлено условие || carry, что гарантирует выполнение еще одной итерации, если есть перенос.
+
+    совпадение указателей. При вызове bigint(&result, &result, &number_B) функция bigint_init(result) стирала result до чтения. 
+    теперь сумма считаеться в tmp и копируеться в result в самом конце, что предотвращает потерю данных.
+
+    выход за массив. Изза || carry, цикл мог записать в tmp.limbs[BIGINT_LIMBS], что приводило к переполнению. 
+    Добавлено условие i < BIGINT_LIMBS, чтобы предотвратить запись за пределы массива.
 */
 
 void bigint_sub(bigint_t *result, const bigint_t *number_A, const bigint_t *number_B)
 {
-    bigint_init(result);
+    bigint_t tmp;
+    bigint_init(&tmp);
     int64_t borrow = 0;
 
     for (int i = 0; i < number_A->length; i++)
@@ -254,15 +273,17 @@ void bigint_sub(bigint_t *result, const bigint_t *number_A, const bigint_t *numb
         {
             borrow = 0;
         }
-        result->limbs[i] = (uint32_t)diff;
+        tmp.limbs[i] = (uint32_t)diff;
     }
 
-    result->length = number_A->length;
+    tmp.length = number_A->length;
 
-    while (result->length > 0 && result->limbs[result->length - 1] == 0)
+    while (tmp.length > 0 && tmp.limbs[tmp.length - 1] == 0)
     {
-        result->length--;
+        tmp.length--;
     }
+
+    bigint_copy(result, &tmp);
 }
 /*
 функция вычитает число B из числа A (result = A - B)
@@ -309,6 +330,18 @@ while (result->length > 0 && result->limbs[result->length - 1] == 0) {
 
 в RSA вычитание нужно для алгоритма Евклида (нахождение НОД), для модульного вычитания
 и для проверки условий. правильная обрезка нулей в конце делает эту функцию безопасной для всех криптографических циклов.
+
+-----------------------
+
+bigint_sub уничтожает свои входные данные, если они равны нулю. Поэтому мы используем временную переменную tmp, чтобы сохранить результат и потом скопировать его в result.
+
+"Здесь result и number_A указывают на одну и ту же переменную.
+Первая строка функции, bigint_init(result), обнуляет rem ещё до того,
+как он будет прочитан. number_A->length становится равным 0,
+цикл не выполняется ни разу, и результат всегда равен нулю."
+
+Решение:
+    считать во временну переменную tmp, а в конце вызвать bigint_copy(result, &tmp);
 */
 
 void bigint_mul(bigint_t *result, const bigint_t *number_A, const bigint_t *number_B)
@@ -355,7 +388,7 @@ void bigint_mul(bigint_t *result, const bigint_t *number_A, const bigint_t *numb
     внутренний цикл перебирает все слова второго числа B
 
 после внтреннего цикла остаток переноса записываеться в следующию ячейку
-ну и готовый массив копируеться в result 
+ну и готовый массив копируеться в result
 длинна устанавливаеться как сумма длин А и В затем цикл while сьедет ведущие нули чтобы длина числа была реальной
 */
 
@@ -369,45 +402,45 @@ void bigint_shl(bigint_t *number, int bits)
     int words = bits / 32;
     int shift = bits % 32;
 
-    if (shift == 0)
+    bigint_t tmp;
+    bigint_init(&tmp);
+
+    for (int i = 0; i < number->length && i + words < BIGINT_LIMBS; i++)
     {
-        for (int i = number->length - 1; i >= 0; i--)
+        tmp.limbs[i + words] |= number->limbs[i] << shift;
+
+        if(shift != 0 && i + words + 1 < BIGINT_LIMBS)
         {
-            number->limbs[i + words] = number->limbs[i];
-        }
-    }
-    else
-    {
-        for (int i = number->length - 1; i >= 0; i--)
-        {
-            number->limbs[i + words + 1] |= (number->limbs[i] >> (32 - shift));
-            number->limbs[i + words] = (number->limbs[i] << shift);
+            tmp.limbs[i + words + 1] |= number->limbs[i] >> (32 - shift);
         }
     }
 
-    number->length += words + 1;
+    tmp.length = BIGINT_LIMBS;
 
-    while (number->length > 0 && number->limbs[number->length - 1] == 0)
+    while (tmp.length > 0 && tmp.limbs[tmp.length - 1] == 0)
     {
-        number->length--;
+        tmp.length--;
     }
+
+    *number = tmp;
 }
 /*
 функция сдвигает все биты числа влево (эквивалентно умножению на 2^bits)
 
-она делитсдвиг влево на две части
-    сдвиг целых 32-х битных слов (words) и побитовый сдвиг внутри слова shift
+Исправлена ошибка в предыдущей версии, где сдвиг влево мог перезаписать данные в том же массиве, что приводило к потере информации. 
+Теперь используется временная переменная tmp для хранения результата.
 
-если shift == 0 то сдвигаем только целые слова
-    это происходит с конца массива чтобы случайно не затереть данные которые еще не перенесли
+младшие слова не обнулялись. Сдвиг идет в пустой tmp поэтому внизу всегда остаються нули
 
-если shift > 0 идем с конца и делаем две вещи
-    сдвигаем влево на нужное количество бит (number->limbs[i + words] = (number->limbs[i] << shift);)
+выход на массив. обе записи проверяют границу BIGINT_LIMBS, чтобы не выйти за пределы массива.
+сдвиг uint32_t на 32 бита в C являеться неопределенным поведением, поэтому перенос в соседнее слово выполняеться только при shift != 0
 
-    те биты которые вылетели за пределы 32-х битного слова мы перекидываем в следубщее слово (старшее) с помощью |= (это ИЛИ только побитовое)
-    чтото типо переноса в столбик
+так же:
+    Переполнение. Биты, не поместившиеся в 4096, в обеих функциях молча отбрасываются. 
+    Память не портится, но результат будет по модулю 2^4096.
 
-в итоге длина увеличиваеться на количество сдвинутых слов + 1 а затем удаляються введущие нули
+    bigint_sub. Её тоже обязательно исправить (код в моём первом ответе), иначе RSA по-прежнему 
+    будет выдавать неверный результат. Не забудьте и про &pub->n в rsa_encrypt.
 */
 
 void bigint_shr(bigint_t *number, int bits)
@@ -450,12 +483,12 @@ void bigint_shr(bigint_t *number, int bits)
 }
 /*
 сдвиг вправо
-это обратная операция сдвигов вправо 
+это обратная операция сдвигов вправо
 
 если мы сдвигаем больше чем длина самого числа то все значащие биты улетят в без понятие куда - функция просто обнуляет число bigint_init
 
-перезаписываем младшие слова старшими 
-слово i заменяеться слово i+words 
+перезаписываем младшие слова старшими
+слово i заменяеться слово i+words
 это отбрасывает младшие куски числа
 
 потом нужно сдвинуть каждый оставшийся кусочек вправо
