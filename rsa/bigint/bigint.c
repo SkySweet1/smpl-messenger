@@ -335,7 +335,7 @@ void bigint_mul(bigint_t *result, const bigint_t *number_A, const bigint_t *numb
         temp[i + number_B->length] += (uint32_t)carry;
     }
 
-    memcpy(result->limbs, temp, sizeof(temp));
+    memcpy(result->limbs, temp, sizeof(result->limbs));
 
     result->length = number_A->length + number_B->length;
 
