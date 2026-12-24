@@ -1,6 +1,5 @@
 clie
 serv
-data
 client
 server
 *.o

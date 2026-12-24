@@ -167,9 +167,9 @@ static void bench_msg(const cipher_ops *c, size_t L, int N, int K, FILE *fp)
 
 int main(void)
 {
-    FILE *fb = fopen("block.csv", "w");
-    FILE *fm = fopen("msg.csv", "w");
-    FILE *fi = fopen("init.csv", "w");
+    FILE *fb = fopen("data/block.csv", "w");
+    FILE *fm = fopen("data/msg.csv", "w");
+    FILE *fi = fopen("data/init.csv", "w");
 
     if (!fb || !fm || !fi)
     {
