@@ -1,0 +1,5 @@
+cipher,test,avg_hamming,min,max
+kuznyechik,input_bit,64.67,50,80
+aes128,input_bit,64.53,52,82
+kuznyechik,key_bit,64.24,51,82
+aes128,key_bit,64.13,51,81
