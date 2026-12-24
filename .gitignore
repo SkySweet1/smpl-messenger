@@ -13,3 +13,4 @@ build/
 cmake-build-*/
 .vscode/
 .idea/
+test_vector

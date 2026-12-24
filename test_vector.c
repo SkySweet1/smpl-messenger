@@ -66,8 +66,8 @@ int main(void)
     decrypt OK
 
     === Kuznyechik ===
-    cipher:    e647efd6699b53a9e42c1e7e4097f712
+    cipher:    7f679d90bebc24305a468d42b9d4edcd
     expect:    7f679d90bebc24305a468d42b9d4edcd
-    encrypt FAIL
+    encrypt OK
     decrypt OK
 */
