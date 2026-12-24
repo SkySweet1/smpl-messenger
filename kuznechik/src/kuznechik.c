@@ -17,8 +17,7 @@ static const u8 Pi[256] = {
     0x07, 0x58, 0xB3, 0x40, 0x86, 0xAC, 0x1D, 0xF7, 0x30, 0x37, 0x6B, 0xE4, 0x88, 0xD9, 0xE7, 0x89,
     0xE1, 0x1B, 0x83, 0x49, 0x4C, 0x3F, 0xF8, 0xFE, 0x8D, 0x53, 0xAA, 0x90, 0xCA, 0xD8, 0x85, 0x61,
     0x20, 0x71, 0x67, 0xA4, 0x2D, 0x2B, 0x09, 0x5B, 0xCB, 0x9B, 0x25, 0xD0, 0xBE, 0xE5, 0x6C, 0x52,
-    0x59, 0xA6, 0x74, 0xD2, 0xE6, 0xF4, 0xB4, 0xC0, 0xD1, 0x66, 0xAF, 0xC2, 0x39, 0x4B, 0x63, 0xB6
-};
+    0x59, 0xA6, 0x74, 0xD2, 0xE6, 0xF4, 0xB4, 0xC0, 0xD1, 0x66, 0xAF, 0xC2, 0x39, 0x4B, 0x63, 0xB6};
 
 static const u8 Pi_inv[256] = {
     0xA5, 0x2D, 0x32, 0x8F, 0x0E, 0x30, 0x38, 0xC0, 0x54, 0xE6, 0x9E, 0x39, 0x55, 0x7E, 0x52, 0x91,
@@ -36,120 +35,208 @@ static const u8 Pi_inv[256] = {
     0xF7, 0x1F, 0xFB, 0x7C, 0x09, 0x0D, 0x7A, 0x67, 0x45, 0x87, 0xDC, 0xE8, 0x4F, 0x1D, 0x4E, 0x04,
     0xEB, 0xF8, 0xF3, 0x3E, 0x3D, 0xBD, 0x8A, 0x88, 0xDD, 0xCD, 0x0B, 0x13, 0x98, 0x02, 0x93, 0x80,
     0x90, 0xD0, 0x24, 0x34, 0xCB, 0xED, 0xF4, 0xCE, 0x99, 0x10, 0x44, 0x40, 0x92, 0x3A, 0x01, 0x26,
-    0x12, 0x1A, 0x48, 0x68, 0xF5, 0x81, 0x8B, 0xC7, 0xD6, 0x20, 0x0A, 0x08, 0x00, 0x4C, 0xD7, 0x74
-};
+    0x12, 0x1A, 0x48, 0x68, 0xF5, 0x81, 0x8B, 0xC7, 0xD6, 0x20, 0x0A, 0x08, 0x00, 0x4C, 0xD7, 0x74};
 
-static u8 round_keys[10][16];
+static u8 gf_mul(u8 a, u8 b)
+{
+    u8 p = 0;
 
+    for (int i = 0; i < 8; i++)
+    {
+        if (b & 1)
+        {
+            p ^= a;
+        }
 
-static void R(u8 *state, const u8 *key){
-    u8 tmp[16];
+        u8 hi = a & 0x80;
+        a <<= 1;
 
-    for(int i = 0; i < 16; i++){
-        u8 val = state[i] ^ key[i];
-        tmp[i] = Pi[val];
+        if (hi)
+        {
+            a ^= 0xC3;
+        }
+
+        b >>= 1;
     }
+    return p;
+}
 
-    for(int i = 0; i < 16; i++){
-        state[i] = tmp[(i * 9 + 1) % 16];
+static const u8 L_coef[16] = {148, 32, 133, 16, 194, 192, 1, 251, 1, 192, 194, 16, 133, 32, 148, 1};
+
+static void L(u8 *a)
+{
+    for (int i = 0; i < 16; i++)
+    {
+        u8 x = 0;
+        for (int k = 0; k < 16; k++) x ^= gf_mul(a[k], L_coef[k]);
+        memmove(a + 1, a, 15);
+        a[0] = x;
     }
 }
 
-static void R_inv(u8 *state, const u8 *key){
+static void L_inv(u8 *a)
+{
+    for (int i = 0; i < 16; i++)
+    {
+        u8 first = a[0];
+        memmove(a, a + 1, 15);
+        a[15] = first;
+        u8 x = 0;
+        for (int k = 0; k < 16; k++) x ^= gf_mul(a[k], L_coef[k]);
+        a[15] = x;
+    }
+}
+
+static void R(u8 *state, const u8 *key)
+{
     u8 tmp[16];
 
-    for(int i = 0; i < 16; i++){
-        int j = (i * 9 + 1) % 16;
-        tmp[j] = state[i];
+    for (int i = 0; i < 16; i++)
+    {
+        tmp[i] = Pi[state[i] ^ key[i]];
     }
 
-    for(int i = 0; i < 16; i++){
+    L(tmp);
+    memcpy(state, tmp, 16);
+}
+
+static void R_inv(u8 *state, const u8 *key)
+{
+    u8 tmp[16];
+    memcpy(tmp, state, 16);
+    L_inv(tmp);
+    for (int i = 0; i < 16; i++)
+    {
         state[i] = Pi_inv[tmp[i]] ^ key[i];
     }
 }
 
-void kuznechik_init(const u8 *master_key){
-    memcpy(round_keys[0], master_key, 16);
-    memcpy(round_keys[1], master_key + 16, 16);
+static u8 round_keys[10][16];
 
-    for(int i = 2; i < 10; i++){
-        u8 iter_const[16] = {0};
-        iter_const[0] = i - 1;
+void kuznechik_init(const u8 *master_key)
+{
+    u8 k1[16], k2[16];
 
-        u8 temp[16];
-        memcpy(temp, round_keys[i-1], 16);
+    memcpy(k1, master_key, 16);
+    memcpy(k2, master_key + 16, 16);
+    memcpy(round_keys[0], k1, 16);
+    memcpy(round_keys[1], k2, 16);
 
-        for(int j = 0; j < 16; j++) temp[j] ^= iter_const[j];
 
-        R(temp, round_keys[i-2]);
-        memcpy(round_keys[i], temp, 16);
+    for (int i = 0; i < 4; i++)
+    {
+        for (int j = 0; j < 8; j++)
+        {
+            u8 C[16] = {0};
+            C[15] = (u8)(8 * i + j + 1);
+            L(C);
+
+            u8 tmp[16];
+
+            for (int k = 0; k < 16; k++)
+            {
+                tmp[k] = k1[k] ^ C[k]; // X
+            }
+
+            for (int k = 0; k < 16; k++)
+            {
+                tmp[k] = Pi[tmp[k]]; // S
+            }
+
+            L(tmp); // L
+
+            for (int k = 0; k < 16; k++)
+            {
+                tmp[k] ^= k2[k]; // ⊕ k2
+            }
+
+            memcpy(k2, k1, 16);
+            memcpy(k1, tmp, 16);
+        }
+
+        memcpy(round_keys[2 * i + 2], k1, 16);
+        memcpy(round_keys[2 * i + 3], k2, 16);
     }
 }
 
-void kuznechik_encrypt(const u8 *plain, u8 *cipher){
+void kuznechik_encrypt(const u8 *plain, u8 *cipher)
+{
     memcpy(cipher, plain, 16);
 
-    for(int i = 0; i < 9; i++){
+    for (int i = 0; i < 9; i++)
+    {
         R(cipher, round_keys[i]);
     }
 
-    for(int i = 0; i < 16; i++){
-        cipher[i] = Pi[cipher[i] ^ round_keys[9][i]];
+    for (int i = 0; i < 16; i++)
+    {
+        cipher[i] ^= round_keys[9][i];
     }
 }
 
-void kuznechik_decrypt(const u8 *cipher, u8 *plain){
+void kuznechik_decrypt(const u8 *cipher, u8 *plain)
+{
     memcpy(plain, cipher, 16);
 
-    for(int i = 0; i < 16; i++){
-        plain[i] = Pi_inv[plain[i]] ^ round_keys[9][i];
+    for (int i = 0; i < 16; i++)
+    {
+        plain[i] ^= round_keys[9][i];
     }
 
-    for(int i = 8; i >= 0; i--){
+    for (int i = 8; i >= 0; i--)
+    {
         R_inv(plain, round_keys[i]);
     }
 }
 
-void encrypt_message(const char *msg, u8 *encrypted, size_t *enc_len){
+void encrypt_message(const char *msg, u8 *encrypted, size_t *enc_len)
+{
     size_t msg_len = strlen(msg);
-    u8 padded[1024];
-    size_t padded_len = msg_len;
-
+    u8 padded[1040];
     memcpy(padded, msg, msg_len);
 
-    size_t pad_len = 16 - (msg_len % 16);
+    size_t pad_len = 16 - (msg_len % 16); // всегда 1..16
+    memset(padded + msg_len, pad_len, pad_len);
+    *enc_len = msg_len + pad_len;
 
-    if(pad_len == 16){
-        pad_len = 0;
-    }
-
-    if(pad_len > 0){
-        memset(padded + msg_len, pad_len, pad_len);
-        padded_len = msg_len + pad_len;
-    }
-
-    *enc_len = padded_len;
-
-    for(size_t i = 0; i < padded_len; i += 16){
+    for (size_t i = 0; i < *enc_len; i += 16)
+    {
         kuznechik_encrypt(padded + i, encrypted + i);
     }
 }
 
-void decrypt_message(const u8 *encrypted, size_t enc_len, char *decrypted) {
-    u8 temp[1024];
+void decrypt_message(const u8 *encrypted, size_t enc_len, char *decrypted)
+{
+    if (enc_len == 0 || (enc_len % 16) != 0 || enc_len > 1024)
+    {
+        decrypted[0] = '\0';
+        return;
+    }
 
-    for (size_t i = 0; i < enc_len; i += 16) {
+    u8 temp[1040];
+    for (size_t i = 0; i < enc_len; i += 16)
+    {
         kuznechik_decrypt(encrypted + i, temp + i);
     }
 
-    size_t pad_len = temp[enc_len - 1];
+    u8 pad_len = temp[enc_len - 1];
 
-    if (pad_len > 0 && pad_len <= 16 && pad_len < enc_len) {
-        memcpy(decrypted, temp, enc_len - pad_len);
-        decrypted[enc_len - pad_len] = '\0';
-
-    } else {
-        memcpy(decrypted, temp, enc_len);
-        decrypted[enc_len] = '\0';
+    if (pad_len == 0 || pad_len > 16 || pad_len > enc_len)
+    {
+        decrypted[0] = '\0';
+        return;
     }
+
+    for (size_t i = 0; i < pad_len; i++)
+    {
+        if (temp[enc_len - 1 - i] != pad_len)
+        {
+            decrypted[0] = '\0';
+            return;
+        }
+    }
+
+    size_t out_len = enc_len - pad_len;
+    memcpy(decrypted, temp, out_len);
+    decrypted[out_len] = '\0';
 }
