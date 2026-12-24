@@ -192,6 +192,13 @@ void kuznechik_decrypt(const u8 *cipher, u8 *plain)
 void encrypt_message(const char *msg, u8 *encrypted, size_t *enc_len)
 {
     size_t msg_len = strlen(msg);
+
+    if (msg_len > 1023){ 
+        *enc_len = 0; return; 
+    }
+    // проверка-перестраховка от переполнения pedded[1040] 
+    // а decrypt_message() всеравно откажет при enc_len > 1024
+
     u8 padded[1040];
     memcpy(padded, msg, msg_len);
 
