@@ -1,0 +1,3 @@
+cipher,iters,median_ns
+kuznyechik,200,14375
+aes128,200,95
