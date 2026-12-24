@@ -13,6 +13,8 @@ int main(void)
     bigint_from_int(&priv.n, 3233); // n = 3233
     bigint_from_int(&priv.d, 2753); // d = 2753
     /*
+        3233 = 61 * 53. То есть, p = 61, а q = 53
+
         typedef struct
         {
             bigint_t n; // модуль (p * q)
