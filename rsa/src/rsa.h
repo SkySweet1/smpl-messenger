@@ -24,4 +24,13 @@ void rsa_encrypt(bigint_t *cipher, const bigint_t *msg, const rsa_public_key_t *
 
 void rsa_decrypt(bigint_t *msg, const bigint_t *cipher, const rsa_private_key_t *priv);
 
+int rsa_key_bytes(const bigint_t *n);
+/*
+    cколько байт занимает n
+*/
+
+int rsa_encrypt_bytes(uint8_t *out, size_t out_len, const uint8_t *msg, size_t msg_len, const rsa_public_key_t *pub);
+
+int rsa_decrypt_bytes(uint8_t *out, size_t out_len, const uint8_t *cipher, size_t cipher_len, const rsa_private_key_t *priv);
+
 #endif
