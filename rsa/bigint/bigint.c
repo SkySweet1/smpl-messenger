@@ -245,10 +245,10 @@ tmp.length = i + 1;                 обновляем длину результ
     раньше в цикле стояло условие i < max_len, что приводило к потере старшего бита при переполнении на последнем шаге.
     теперь добавлено условие || carry, что гарантирует выполнение еще одной итерации, если есть перенос.
 
-    совпадение указателей. При вызове bigint(&result, &result, &number_B) функция bigint_init(result) стирала result до чтения. 
+    совпадение указателей. При вызове bigint(&result, &result, &number_B) функция bigint_init(result) стирала result до чтения.
     теперь сумма считаеться в tmp и копируеться в result в самом конце, что предотвращает потерю данных.
 
-    выход за массив. Изза || carry, цикл мог записать в tmp.limbs[BIGINT_LIMBS], что приводило к переполнению. 
+    выход за массив. Изза || carry, цикл мог записать в tmp.limbs[BIGINT_LIMBS], что приводило к переполнению.
     Добавлено условие i < BIGINT_LIMBS, чтобы предотвратить запись за пределы массива.
 */
 
@@ -370,7 +370,14 @@ void bigint_mul(bigint_t *result, const bigint_t *number_A, const bigint_t *numb
 
     memcpy(result->limbs, temp, sizeof(result->limbs));
 
-    result->length = number_A->length + number_B->length;
+    int total = number_A->length + number_B->length;
+
+    if (total > BIGINT_LIMBS)
+    {
+        total = BIGINT_LIMBS;
+    }
+
+    result->length = total;
 
     while (result->length > 0 && result->limbs[result->length - 1] == 0)
     {
@@ -409,7 +416,7 @@ void bigint_shl(bigint_t *number, int bits)
     {
         tmp.limbs[i + words] |= number->limbs[i] << shift;
 
-        if(shift != 0 && i + words + 1 < BIGINT_LIMBS)
+        if (shift != 0 && i + words + 1 < BIGINT_LIMBS)
         {
             tmp.limbs[i + words + 1] |= number->limbs[i] >> (32 - shift);
         }
@@ -427,7 +434,7 @@ void bigint_shl(bigint_t *number, int bits)
 /*
 функция сдвигает все биты числа влево (эквивалентно умножению на 2^bits)
 
-Исправлена ошибка в предыдущей версии, где сдвиг влево мог перезаписать данные в том же массиве, что приводило к потере информации. 
+Исправлена ошибка в предыдущей версии, где сдвиг влево мог перезаписать данные в том же массиве, что приводило к потере информации.
 Теперь используется временная переменная tmp для хранения результата.
 
 младшие слова не обнулялись. Сдвиг идет в пустой tmp поэтому внизу всегда остаються нули
@@ -436,10 +443,10 @@ void bigint_shl(bigint_t *number, int bits)
 сдвиг uint32_t на 32 бита в C являеться неопределенным поведением, поэтому перенос в соседнее слово выполняеться только при shift != 0
 
 так же:
-    Переполнение. Биты, не поместившиеся в 4096, в обеих функциях молча отбрасываются. 
+    Переполнение. Биты, не поместившиеся в 4096, в обеих функциях молча отбрасываются.
     Память не портится, но результат будет по модулю 2^4096.
 
-    bigint_sub. Её тоже обязательно исправить (код в моём первом ответе), иначе RSA по-прежнему 
+    bigint_sub. Её тоже обязательно исправить (код в моём первом ответе), иначе RSA по-прежнему
     будет выдавать неверный результат. Не забудьте и про &pub->n в rsa_encrypt.
 */
 
@@ -564,3 +571,198 @@ if(number->length == 0)                                 если число ра
 printf("0x%X", number->limbs[number->length - 1]);      печать самого старшего слова (берем самое последнее слово и печатаем его без ведущих нулей)
 for(...)                                                печать остальных слов (в обратном порядке)
 */
+
+void bigint_from_bytes(bigint_t *number, const uint8_t *bytes, size_t len)
+{
+    bigint_init(number);
+
+    for (size_t i = 0; i < len; i++)
+    {
+        bigint_shl(number, 8);
+        number->limbs[0] |= (uint32_t)bytes[i];
+
+        if (number->length == 0 && bytes[i] != 0)
+        {
+            number->length = 1;
+        }
+    }
+}
+
+int bigint_to_bytes(const bigint_t *number, uint8_t *out, size_t out_len)
+{
+    size_t bits = (size_t)number->length * 32;
+
+    while (bits > 0 && !bigint_get_bit(number, (int)bits - 1))
+    {
+        bits--;
+    }
+
+    if (bits > out_len * 8)
+    {
+        return 0; // число не помещается в буфер
+    }
+
+    memset(out, 0, out_len);
+
+    for (size_t byte = 0; byte < out_len; byte++)
+    {
+        size_t bitpos = byte * 8;
+        size_t w = bitpos / 32;
+        int s = (int)(bitpos % 32);
+
+        uint32_t v = 0;
+
+        if (w < (size_t)number->length)
+        {
+            v = number->limbs[w] >> s;
+
+            if (s > 24 && w + 1 < (size_t)number->length)
+            {
+                v |= number->limbs[w + 1] << (32 - s);
+            }
+        }
+
+        out[out_len - 1 - byte] = (uint8_t)(v & 0xFF);
+    }
+
+    return 1;
+}
+
+int bigint_from_hex(bigint_t *number, const char *hex)
+{
+    bigint_init(number);
+
+    if (hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X'))
+    {
+        hex += 2;
+    }
+
+    size_t len = strlen(hex);
+
+    for (size_t i = 0; i < len; i++)
+    {
+        char c = hex[i];
+        uint8_t nib;
+
+        if (c >= '0' && c <= '9') nib = (uint8_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') nib = (uint8_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') nib = (uint8_t)(c - 'A' + 10);
+        else return 0;
+
+        bigint_shl(number, 4);
+        number->limbs[0] |= nib;
+
+        if (number->length == 0 && nib != 0)
+        {
+            number->length = 1;
+        }
+    }
+
+    return 1;
+}
+
+void bigint_divmod(bigint_t *quot, bigint_t *rem,
+                   const bigint_t *A, const bigint_t *B)
+{
+    bigint_init(quot);
+    bigint_init(rem);
+
+    if (bigint_is_zero(B))
+    {
+        return;
+    }
+
+    bigint_t r;
+    bigint_init(&r);
+
+    int bit_len_A = A->length * 32;
+
+    while (bit_len_A > 0 && !bigint_get_bit(A, bit_len_A - 1))
+    {
+        bit_len_A--;
+    }
+
+    for (int i = bit_len_A - 1; i >= 0; i--)
+    {
+        bigint_shl(&r, 1);
+
+        if (bigint_get_bit(A, i))
+        {
+            r.limbs[0] |= 1;
+            if (r.length == 0) r.length = 1;
+        }
+
+        if (bigint_cmp(&r, B) >= 0)
+        {
+            bigint_sub(&r, &r, B);
+
+            int w = i / 32;
+            int b = i % 32;
+
+            if (w < BIGINT_LIMBS)
+            {
+                quot->limbs[w] |= (1u << b);
+                if (w + 1 > quot->length) quot->length = w + 1;
+            }
+        }
+    }
+
+    bigint_copy(rem, &r);
+
+    while (quot->length > 0 && quot->limbs[quot->length - 1] == 0)
+    {
+        quot->length--;
+    }
+}
+
+int bigint_mod_inv(bigint_t *result, const bigint_t *a, const bigint_t *m)
+{
+    bigint_t t, newt, r, newr, q, rem, prod, tmp;
+
+    bigint_init(&t);              // t = 0
+    bigint_from_int(&newt, 1);    // newt = 1
+    bigint_copy(&r, m);           // r = m
+    bigint_mod(&newr, a, m);      // newr = a mod m
+
+    if (bigint_is_zero(&newr))
+    {
+        return 0;
+    }
+
+    while (!bigint_is_zero(&newr))
+    {
+        bigint_divmod(&q, &rem, &r, &newr); // q = r / newr, rem = r % newr
+
+        // prod = (q * newt) mod m
+        bigint_mul(&prod, &q, &newt);
+        bigint_mod(&prod, &prod, m);
+
+        // tmp = (t - prod) mod m
+        if (bigint_cmp(&t, &prod) >= 0)
+        {
+            bigint_sub(&tmp, &t, &prod);
+        }
+        else
+        {
+            bigint_add(&tmp, &t, m);
+            bigint_sub(&tmp, &tmp, &prod);
+        }
+
+        // (t, newt) = (newt, tmp); (r, newr) = (newr, rem)
+        bigint_copy(&t, &newt);
+        bigint_copy(&newt, &tmp);
+        bigint_copy(&r, &newr);
+        bigint_copy(&newr, &rem);
+    }
+
+    bigint_t one;
+    bigint_from_int(&one, 1);
+
+    if (bigint_cmp(&r, &one) != 0)
+    {
+        return 0; // НОД != 1 — обратного элемента нет
+    }
+
+    bigint_copy(result, &t);
+    return 1;
+}
