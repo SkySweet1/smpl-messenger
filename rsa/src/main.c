@@ -5,63 +5,47 @@
 
 int main(void)
 {
+    // toy RSA: p=61, q=53, n=3233, e=17, d=2753
     rsa_public_key_t pub;
     rsa_private_key_t priv;
 
-    bigint_from_int(&pub.n, 3233);  // n = 3233
-    bigint_from_int(&pub.e, 17);    // e = 17
-    bigint_from_int(&priv.n, 3233); // n = 3233
-    bigint_from_int(&priv.d, 2753); // d = 2753
-    /*
-        3233 = 61 * 53. То есть, p = 61, а q = 53
+    bigint_from_int(&pub.n, 3233);
+    bigint_from_int(&pub.e, 17);
+    bigint_from_int(&priv.n, 3233);
+    bigint_from_int(&priv.d, 2753);
 
-        typedef struct
-        {
-            bigint_t n; // модуль (p * q)
-            bigint_t e; // открытая экспонента (65537)
-        } rsa_public_key_t;
+    bigint_t m, c, back;
+    bigint_from_int(&m, 65);          // 0x41
 
-        typedef struct
-        {
-            bigint_t n; // модуль
-            bigint_t d; // закрытая экспонента
-        } rsa_private_key_t;
-    */
+    rsa_encrypt(&c, &m, &pub);        // ожидание 0xAE6
+    rsa_decrypt(&back, &c, &priv);    // ожидание 0x41
 
-    bigint_t message, cipher, decrypted;
-    bigint_from_int(&message, 65);
-    /*
-        задаем сообщение M = 65
-    */
+    printf("message: "); bigint_print_hex(&m);
+    printf("cipher:  "); bigint_print_hex(&c);
+    printf("back:    "); bigint_print_hex(&back);
 
-    printf("original message:");
-    bigint_print_hex(&message);
-    /*
-        ожидание 0x41 (65 в hex)
-    */
-
-    rsa_encrypt(&cipher, &message, &pub);
-    bigint_print_hex(&cipher);
-    /*
-        ожидание 0xAE6 (65 в hex)
-    */
-
-    rsa_decrypt(&decrypted, &cipher, &priv);
-    printf("decipher: ");
-    bigint_print_hex(&decrypted);
-    /*
-        дешифровка:
-            должно быть снова 0x41 (65 в hex)
-    */
-
-    if (bigint_cmp(&message, &decrypted) == 0)
-    {
-        printf("OK\n");
-    }
+    if (bigint_cmp(&m, &back) == 0)
+        printf("RSA OK\n");
     else
-    {
-        printf("ERROR\n");
+        printf("RSA ERROR\n");
+
+    // mod_inv: 3^-1 mod 11 = 4
+    bigint_t a, mod, inv;
+    bigint_from_int(&a, 3);
+    bigint_from_int(&mod, 11);
+
+    if (bigint_mod_inv(&inv, &a, &mod)) {
+        printf("inv:     "); bigint_print_hex(&inv);  // 0x4
+    } else {
+        printf("mod_inv ERROR\n");
     }
 
     return 0;
 }
+/*
+    message: 0x41
+    cipher:  0xAE6
+    back:    0x41
+    RSA OK
+    inv:     0x4
+*/
