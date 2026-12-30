@@ -572,6 +572,7 @@ printf("0x%X", number->limbs[number->length - 1]);      печать самог�
 for(...)                                                печать остальных слов (в обратном порядке)
 */
 
+// bigint_from_bytes загружает числа из байтового массива в формате big-endian (старший байт первый)
 void bigint_from_bytes(bigint_t *number, const uint8_t *bytes, size_t len)
 {
     bigint_init(number);
@@ -587,47 +588,88 @@ void bigint_from_bytes(bigint_t *number, const uint8_t *bytes, size_t len)
         }
     }
 }
+/*
+    принимает только uint64_t а модуль n экспоненты e, d и сессионый ключ (это сотни байт)
+    требуеться соблрать bigint_t из массива байт пришедшего по сети или из hex-строки 
+    формат big-endian (старший байт первый) как в сетевых протоколах и криптографии
 
+    идет по байтам слева направо, каждый раз сдвигает число влево на 8 бит и дописывает очередной байт в младший разряд
+    чтото типа n = n * 256 + byte 
+
+    bigint_init(number);                    обнуляем число чтобы не было мусора
+    for (size_t i = 0; i < len; i++)        проходим все входные байты
+    bigint_shl(number, 8);                  сдвигаем число влево на 8 бит (умножаем на 256)
+    number->limbs[0] |= (uint32_t)bytes[i]; кладем байт в младшие 6 бит слова limbs[0] и так после сдвига младший байт был нулево, |= безопасен
+
+    ну и проверкак:
+        если число было нулем а байт ненулевой - оно перестало быть нулем, выставляем lenght = 1
+        если байт нулевой и число все еще ноль - lenght остаеться нулем lenght = 0
+    это нужно потому что bigint_shl на нуле ничего не делает и lenght не обновляется, а мы должны знать что число перестало быть нулем
+*/
+
+// выгрузка числа в байты
 int bigint_to_bytes(const bigint_t *number, uint8_t *out, size_t out_len)
 {
     size_t bits = (size_t)number->length * 32;
+    // считаем реальную битовую длинну числа (без ведущих нулей)
 
     while (bits > 0 && !bigint_get_bit(number, (int)bits - 1))
     {
         bits--;
     }
+    // а так же проверка влезает ли число в out_len байт
 
     if (bits > out_len * 8)
     {
         return 0; // число не помещается в буфер
     }
+    // если число требует больше бит чем есть в буфере - отказ
 
     memset(out, 0, out_len);
+    // зануление выходного буфера - чтобы хвост и предыдущие нули были корректными
 
     for (size_t byte = 0; byte < out_len; byte++)
     {
         size_t bitpos = byte * 8;
         size_t w = bitpos / 32;
         int s = (int)(bitpos % 32);
+        // перевод номера байта в позицию бита
 
         uint32_t v = 0;
 
         if (w < (size_t)number->length)
         {
             v = number->limbs[w] >> s;
+            // берем нужное слово и сдвигаем так чтобы нужные 8 бит оказались в младшем байте v
+            // если такого нет (число короче) - v остаеться 0
 
             if (s > 24 && w + 1 < (size_t)number->length)
             {
                 v |= number->limbs[w + 1] << (32 - s);
             }
+            /*
+                если 8-битный кусок пересекает границу 32-битного слова (s = 25..31), добираем недостающие биты из следующего (более старшего) слова
+                cдвиг << (32 - s) поднимает их в старшие позиции v
+            */
         }
 
         out[out_len - 1 - byte] = (uint8_t)(v & 0xFF);
+        // записываем младший байт v на выход но в обратном порядкечтобы получился big-endian
     }
 
-    return 1;
+    return 1; // успех
 }
+/*
+    обратная операция 
+        передать n, e, d или шифротекст по сети, сохранить в файл, напечатать hex
+        формат - снова big-endian (старший байт первый)
+        с дополнением ведущими нулями до out_len (важно для rsa: шифротекст всегда должен быть ровно rsa_key_bytes(n) байт)
 
+    првоеряет помещаеться ли число в буфер а затем побайтнг извлекает биты из limbs и пишет их в out в обратном порядке (старший байт в начале массива - big-endian)
+
+*/
+
+// загрузка из hex строки
 int bigint_from_hex(bigint_t *number, const char *hex)
 {
     bigint_init(number);
@@ -635,134 +677,39 @@ int bigint_from_hex(bigint_t *number, const char *hex)
     if (hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X'))
     {
         hex += 2;
-    }
+    } // пропуск префикса
 
-    size_t len = strlen(hex);
+    size_t len = strlen(hex); // длина строки
 
-    for (size_t i = 0; i < len; i++)
+    for (size_t i = 0; i < len; i++) // по символам
     {
         char c = hex[i];
         uint8_t nib;
 
-        if (c >= '0' && c <= '9') nib = (uint8_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') nib = (uint8_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') nib = (uint8_t)(c - 'A' + 10);
-        else return 0;
+        if (c >= '0' && c <= '9')       nib = (uint8_t)(c - '0');
+        else if (c >= 'a' && c <= 'f')  nib = (uint8_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F')  nib = (uint8_t)(c - 'A' + 10);
+        else                            return 0;
+
+        // перевод символа в число от 0 до 15 
+        // недопустимый символ -> возвращаем 0 - ошибк
 
         bigint_shl(number, 4);
         number->limbs[0] |= nib;
+        // сдвиг влево на 4 бита и кладем полубайт в младшие 4 бита
 
         if (number->length == 0 && nib != 0)
         {
             number->length = 1;
         }
+        // если число было нулем и пришел ненулевой полубайт то выставляем длину
     }
 
     return 1;
 }
+/*
+    нужно и удобно для тестовых векторов и для чтения ключей из n - 0x..., сгенерированных в python.openSSL
+    смысл тот же что и у from_bytes но по 4 бита (полубайт) за раз парсингом символов
 
-void bigint_divmod(bigint_t *quot, bigint_t *rem,
-                   const bigint_t *A, const bigint_t *B)
-{
-    bigint_init(quot);
-    bigint_init(rem);
-
-    if (bigint_is_zero(B))
-    {
-        return;
-    }
-
-    bigint_t r;
-    bigint_init(&r);
-
-    int bit_len_A = A->length * 32;
-
-    while (bit_len_A > 0 && !bigint_get_bit(A, bit_len_A - 1))
-    {
-        bit_len_A--;
-    }
-
-    for (int i = bit_len_A - 1; i >= 0; i--)
-    {
-        bigint_shl(&r, 1);
-
-        if (bigint_get_bit(A, i))
-        {
-            r.limbs[0] |= 1;
-            if (r.length == 0) r.length = 1;
-        }
-
-        if (bigint_cmp(&r, B) >= 0)
-        {
-            bigint_sub(&r, &r, B);
-
-            int w = i / 32;
-            int b = i % 32;
-
-            if (w < BIGINT_LIMBS)
-            {
-                quot->limbs[w] |= (1u << b);
-                if (w + 1 > quot->length) quot->length = w + 1;
-            }
-        }
-    }
-
-    bigint_copy(rem, &r);
-
-    while (quot->length > 0 && quot->limbs[quot->length - 1] == 0)
-    {
-        quot->length--;
-    }
-}
-
-int bigint_mod_inv(bigint_t *result, const bigint_t *a, const bigint_t *m)
-{
-    bigint_t t, newt, r, newr, q, rem, prod, tmp;
-
-    bigint_init(&t);              // t = 0
-    bigint_from_int(&newt, 1);    // newt = 1
-    bigint_copy(&r, m);           // r = m
-    bigint_mod(&newr, a, m);      // newr = a mod m
-
-    if (bigint_is_zero(&newr))
-    {
-        return 0;
-    }
-
-    while (!bigint_is_zero(&newr))
-    {
-        bigint_divmod(&q, &rem, &r, &newr); // q = r / newr, rem = r % newr
-
-        // prod = (q * newt) mod m
-        bigint_mul(&prod, &q, &newt);
-        bigint_mod(&prod, &prod, m);
-
-        // tmp = (t - prod) mod m
-        if (bigint_cmp(&t, &prod) >= 0)
-        {
-            bigint_sub(&tmp, &t, &prod);
-        }
-        else
-        {
-            bigint_add(&tmp, &t, m);
-            bigint_sub(&tmp, &tmp, &prod);
-        }
-
-        // (t, newt) = (newt, tmp); (r, newr) = (newr, rem)
-        bigint_copy(&t, &newt);
-        bigint_copy(&newt, &tmp);
-        bigint_copy(&r, &newr);
-        bigint_copy(&newr, &rem);
-    }
-
-    bigint_t one;
-    bigint_from_int(&one, 1);
-
-    if (bigint_cmp(&r, &one) != 0)
-    {
-        return 0; // НОД != 1 — обратного элемента нет
-    }
-
-    bigint_copy(result, &t);
-    return 1;
-}
+    пропускает опциональный 0x, затем для каждого hex-символа сдвигает число на 4 бита и дописывает полубайт
+*/
