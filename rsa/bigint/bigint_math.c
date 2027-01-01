@@ -127,14 +127,13 @@ void bigint_mod_exp(bigint_t *result, const bigint_t *base, const bigint_t *exp,
 именно поэтому RSA вообще работает так быстро
 */
 
-
 // деление с остатком
 void bigint_divmod(bigint_t *quot, bigint_t *rem, const bigint_t *A, const bigint_t *B)
 {
     bigint_init(quot);
     bigint_init(rem);
     // обнуление выходов
-    // если вызвать quot == A или rem == A/B 
+    // если вызвать quot == A или rem == A/B
     // входы затрутся в mod_inv все переменные разные, там безопасно
 
     if (bigint_is_zero(B))
@@ -204,7 +203,7 @@ void bigint_divmod(bigint_t *quot, bigint_t *rem, const bigint_t *A, const bigin
     без частного не получиться вычислить d = e^{-1} mod φ(n)
 
     бинарно делит
-        идет по битам А от старшего к младшему, накапливает остаток r 
+        идет по битам А от старшего к младшему, накапливает остаток r
         и когда r >= B вычитает B и ставит соответствующий бит в частное
 */
 
@@ -217,7 +216,7 @@ int bigint_mod_inv(bigint_t *result, const bigint_t *a, const bigint_t *m)
     bigint_from_int(&newt, 1); // newt = 1
     bigint_copy(&r, m);        // r = m
     bigint_mod(&newr, a, m);   // newr = a mod m
-    // инициализация по стандартной схеме extended euclid 
+    // инициализация по стандартной схеме extended euclid
     // t - текущий коефицент при a (потом стант ответом)
     // r - текущий остатов
     // a (mod m) - чтобы newr < m
@@ -263,7 +262,7 @@ int bigint_mod_inv(bigint_t *result, const bigint_t *a, const bigint_t *m)
         bigint_copy(&r, &newr);
         bigint_copy(&newr, &rem);
         /*
-            сдвигаем пары 
+            сдвигаем пары
                 (t, newt) ← (newt, tmp), (r, newr) ← (newr, rem)
             порядок важен: сначала t = newt, потом newt = tmp
             анологично с r
@@ -284,15 +283,135 @@ int bigint_mod_inv(bigint_t *result, const bigint_t *a, const bigint_t *m)
     return 1;
 }
 /*
-    Это ключевая функция для генерации RSA-ключа: 
+    Это ключевая функция для генерации RSA-ключа:
         d = e^{-1} mod φ(n)
     Также нужна для CRT (q^{-1} mod p)
     Без неё нельзя вычислить закрытую экспоненту
 
-    Расширенный алгоритм Евклида: 
+    Расширенный алгоритм Евклида:
         поддерживает пары (t, newt) — коэффициенты, и (r, newr) — остатки
-        На каждом шаге делит r на newr, обновляет коэффициенты по формуле 
-            t_new = t - q·newt (mod m) 
+        На каждом шаге делит r на newr, обновляет коэффициенты по формуле
+            t_new = t - q·newt (mod m)
         Когда остаток newr становится нулём, r — это НОД
         если r == 1, то t — искомый обратный элемент
 */
+
+int bigint_is_prime(const bigint_t *n, int rounds)
+{
+    bigint_t one, two;
+
+    bigint_from_int(&one, 1);
+    bigint_from_int(&two, 2);
+
+    if (bigint_cmp(n, &two) < 0)
+    {
+        return 0; // если n < 2, то не простое
+    }
+
+    if (bigint_cmp(n, &two) == 0)
+    {
+        return 1; // если n == 2, то простое
+    }
+
+    if ((n->limbs[0] & 1) == 0)
+    {
+        return 0; // если n чётное и больше 2, то не простое
+    }
+
+    static const uint32_t small_primes[] = {
+        3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73,
+        79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157,
+        163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239,
+        241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317, 331,
+        337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421,
+        431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509,
+        521, 523, 541, 547, 557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613,
+        617, 619, 631, 641, 643, 647, 653, 659, 661, 673, 677, 683, 691, 701, 709,
+        719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797, 809, 811, 821,
+        823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919,
+        929, 937, 941, 947, 953, 967, 971, 977, 983, 991, 997
+    };
+
+    for (size_t i = 0; i < sizeof(small_primes) / sizeof(small_primes[0]); i++)
+    {
+        bigint_t sp;
+        bigint_from_int(&sp, small_primes[i]);
+
+        if (bigint_cmp(n, &sp) == 0)
+        {
+            return 1;
+        }
+        // проверка на равенство с малым простым числом - если n равно одному из малых простых чисел то оно простое
+
+        bigint_t r;
+        bigint_mod(&r, n, &sp);
+
+        if (bigint_is_zero(&r))
+        {
+            return 0;
+        }
+        // проверка на делимость на малые простые числа
+    }
+
+    bigint_t n_minus_1, d;
+    bigint_sub(&n_minus_1, n, &one);
+    bigint_copy(&d, &n_minus_1);
+
+    int s = 0;
+
+    while (!bigint_is_zero(&d) && (d.limbs[0] & 1) == 0)
+    {
+        bigint_shr(&d, 1);
+        s++;
+    }
+
+    for (int r = 0; r < rounds; r++)
+    {
+        bigint_t range, a;
+        bigint_from_int(&range, 3);
+        bigint_sub(&range, n, &range); // range = n - 3
+
+        bigint_random_bits(&a, n->length * 32);
+        bigint_mod(&a, &a, &range);
+        bigint_add(&a, &a, &two);
+
+        bigint_t x;
+        bigint_mod_exp(&x, &a, &d, n);
+
+        if (bigint_cmp(&x, &one) == 0 || bigint_cmp(&x, &n_minus_1) == 0)
+        {
+            continue;
+        }
+        // если x == 1 или x == n - 1, то продолжаем к следующей итерации
+
+        int composite = 1;
+
+        for (int j = 1; j < s; j++)
+        {
+            bigint_t x_sq;
+            bigint_mul(&x_sq, &x, &x); // нельзя aliasing в mul — temp
+            bigint_mod(&x, &x_sq, n);
+
+            if (bigint_cmp(&x, &n_minus_1) == 0)
+            {
+                composite = 0;
+                break;
+            }
+
+            if (bigint_cmp(&x, &one) == 0)
+            {
+                return 0;
+            } // нетривиальный квадратный корень из 1 → n составное
+            /*
+                Если в процессе возведения в квадрат получить x == 1,
+                но до этого не встретить n-1, то это нетривиальный квадратный
+                корень из 1 по модулю n
+            */
+        }
+        if (composite)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}

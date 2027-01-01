@@ -53,4 +53,6 @@ int bigint_from_hex(bigint_t *number, const char *hex);                    // н
     формат - big-endian
 */
 
+void bigint_random_bits(bigint_t *number, int bits); // генерация случайного числа с заданным количеством бит
+
 #endif

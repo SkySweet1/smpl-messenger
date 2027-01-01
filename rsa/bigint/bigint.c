@@ -1,6 +1,8 @@
 #include "bigint.h"
+#include "bigint_math.h" // добавил сюда чтобы не тянуть лишние зависимости в rsa.h
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h> // для rand() и srand()
 
 void bigint_init(bigint_t *number)
 {
@@ -590,11 +592,11 @@ void bigint_from_bytes(bigint_t *number, const uint8_t *bytes, size_t len)
 }
 /*
     принимает только uint64_t а модуль n экспоненты e, d и сессионый ключ (это сотни байт)
-    требуеться соблрать bigint_t из массива байт пришедшего по сети или из hex-строки 
+    требуеться соблрать bigint_t из массива байт пришедшего по сети или из hex-строки
     формат big-endian (старший байт первый) как в сетевых протоколах и криптографии
 
     идет по байтам слева направо, каждый раз сдвигает число влево на 8 бит и дописывает очередной байт в младший разряд
-    чтото типа n = n * 256 + byte 
+    чтото типа n = n * 256 + byte
 
     bigint_init(number);                    обнуляем число чтобы не было мусора
     for (size_t i = 0; i < len; i++)        проходим все входные байты
@@ -660,7 +662,7 @@ int bigint_to_bytes(const bigint_t *number, uint8_t *out, size_t out_len)
     return 1; // успех
 }
 /*
-    обратная операция 
+    обратная операция
         передать n, e, d или шифротекст по сети, сохранить в файл, напечатать hex
         формат - снова big-endian (старший байт первый)
         с дополнением ведущими нулями до out_len (важно для rsa: шифротекст всегда должен быть ровно rsa_key_bytes(n) байт)
@@ -686,12 +688,16 @@ int bigint_from_hex(bigint_t *number, const char *hex)
         char c = hex[i];
         uint8_t nib;
 
-        if (c >= '0' && c <= '9')       nib = (uint8_t)(c - '0');
-        else if (c >= 'a' && c <= 'f')  nib = (uint8_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F')  nib = (uint8_t)(c - 'A' + 10);
-        else                            return 0;
+        if (c >= '0' && c <= '9')
+            nib = (uint8_t)(c - '0');
+        else if (c >= 'a' && c <= 'f')
+            nib = (uint8_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F')
+            nib = (uint8_t)(c - 'A' + 10);
+        else
+            return 0;
 
-        // перевод символа в число от 0 до 15 
+        // перевод символа в число от 0 до 15
         // недопустимый символ -> возвращаем 0 - ошибк
 
         bigint_shl(number, 4);
@@ -713,3 +719,61 @@ int bigint_from_hex(bigint_t *number, const char *hex)
 
     пропускает опциональный 0x, затем для каждого hex-символа сдвигает число на 4 бита и дописывает полубайт
 */
+
+// генерация случайного числа с заданным количеством бит
+void bigint_random_bits(bigint_t *number, int bits)
+{
+    bigint_init(number);
+    if (bits <= 0 || bits > BIGINT_LIMBS * 32)
+    {
+        return;
+    }
+
+    int bytes = (bits + 7) / 8;
+    uint8_t buf[512];
+
+    FILE *f = fopen("/dev/urandom", "rb");
+    // открываем поток случайных чисел из ядра Linux
+
+    if (f)
+    {
+        size_t n = fread(buf, 1, (size_t)bytes, f); // читаем случайные байты в буфер
+        fclose(f);
+
+        if (n != (size_t)bytes)
+        {
+            for (int i = 0; i < bytes; i++)
+            {
+                buf[i] = (uint8_t)rand();
+            }
+        } // если не удалось прочитать достаточно байт из /dev/urandom, используем rand() для генерации случайных чисел
+    }
+    else
+    {
+        for (int i = 0; i < bytes; i++)
+            buf[i] = (uint8_t)rand();
+    }
+
+    int extra = bytes * 8 - bits; // сколько лишних бит в старшем байте
+
+    if (extra > 0)
+    {
+        buf[0] &= (uint8_t)(0xFF >> extra);
+    } // обрезаем лишние старшие биты, чтобы число имело ровно bits бит
+
+    bigint_from_bytes(number, buf, (size_t)bytes);
+
+    int w = (bits - 1) / 32;
+    int b = (bits - 1) % 32;
+
+    if (w < BIGINT_LIMBS)
+    {
+        number->limbs[w] |= (1u << b);
+
+        if (w + 1 > number->length)
+        {
+            number->length = w + 1;
+        }
+        // гарантируем, что старший бит установлен в 1, чтобы число имело ровно bits бит
+    }
+}
