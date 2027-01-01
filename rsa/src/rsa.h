@@ -33,4 +33,7 @@ int rsa_encrypt_bytes(uint8_t *out, size_t out_len, const uint8_t *msg, size_t m
 
 int rsa_decrypt_bytes(uint8_t *out, size_t out_len, const uint8_t *cipher, size_t cipher_len, const rsa_private_key_t *priv);
 
+int rsa_generate_keys(rsa_public_key_t *pub, rsa_private_key_t *priv, int bits);
+// генерация ключей RSA с заданной битовой длинной модуля n (например 256, 512, 1024, 2048)
+
 #endif
